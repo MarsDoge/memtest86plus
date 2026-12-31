@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "cache.h"
 #include "test.h"
 
 /**
@@ -26,6 +27,22 @@
 #else
 #define read_word   read32
 #define write_word  write32
+#endif
+
+// Test 0 uses DMW0 for uncached accesses on LoongArch. Keep DMW1
+// cached for the stack and shared NUMA state throughout the walk.
+#if defined(__loongarch_lp64)
+static inline void walk_sync_cache(void)
+{
+    mem_barrier();
+    cache_flush();
+    mem_barrier();
+}
+#define walk_begin  walk_sync_cache
+#define walk_end    walk_sync_cache
+#else
+#define walk_begin  cache_off
+#define walk_end    cache_on
 #endif
 
 /**

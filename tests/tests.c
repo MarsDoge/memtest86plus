@@ -174,9 +174,9 @@ int run_test(int my_cpu, int test, int stage, int iterations)
     switch (test) {
         // Address test, walking ones.
       case 0:
-        if (my_cpu >= 0) cache_off();
+        if (my_cpu >= 0) walk_begin();
         ticks += test_addr_walk1(my_cpu);
-        if (my_cpu >= 0) cache_on();
+        if (my_cpu >= 0) walk_end();
         BAILOUT;
         break;
 

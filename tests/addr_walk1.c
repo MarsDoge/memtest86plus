@@ -14,7 +14,11 @@
 
 #include <stdint.h>
 
-#include "cache.h"
+#if defined(__loongarch_lp64)
+#include <larchintrin.h>
+#include "registers.h"
+#define DMW_VSEG_MASK (UINT64_C(0xf) << 60)
+#endif
 
 #include "display.h"
 #include "error.h"
@@ -22,6 +26,18 @@
 
 #include "test_funcs.h"
 #include "test_helper.h"
+
+// Only the memory accesses use the alias. Keep original addresses for
+// the walking pattern, bounds checks and error reports.
+static inline testword_t *walk_target(testword_t *addr, uintptr_t vseg)
+{
+#if defined(__loongarch_lp64)
+    return (testword_t *)(((uintptr_t)addr & ~DMW_VSEG_MASK) | vseg);
+#else
+    (void)vseg;
+    return addr;
+#endif
+}
 
 //------------------------------------------------------------------------------
 // Public Functions
@@ -31,10 +47,15 @@ int test_addr_walk1(int my_cpu)
 {
     int context = test_context_index();
     int ticks = 0;
+    uintptr_t vseg = 0;
 
     // There isn't a meaningful address for this test.
     if (my_cpu >= 0) {
         test_addr[my_cpu] = 0;
+#if defined(__loongarch_lp64)
+        // startup64.S maps RAM at VSEG 0 (CC) and through DMW0 (SUC).
+        vseg = __csrrd_d(LOONGARCH_CSR_DMWIN0) & DMW_VSEG_MASK;
+#endif
     }
 
     testword_t invert = 0;
@@ -60,7 +81,7 @@ int test_addr_walk1(int my_cpu)
                     break;
                 }
                 testword_t expect = invert ^ (testword_t)p1;
-                write_word(p1, expect);
+                write_word(walk_target(p1, vseg), expect);
 
                 // Walking one on our second address.
                 uintptr_t mask2 = sizeof(testword_t);
@@ -73,15 +94,15 @@ int test_addr_walk1(int my_cpu)
                     if (p2 > (testword_t *)pe) {
                         break;
                     }
-                    write_word(p2, ~invert ^ (testword_t)p2);
+                    write_word(walk_target(p2, vseg), ~invert ^ (testword_t)p2);
 
-                    testword_t actual = read_word(p1);
+                    testword_t actual = read_word(walk_target(p1, vseg));
                     if (unlikely(actual != expect)) {
                         // Error reporting takes spinlocks, so it needs the caches.
-                        cache_on();
+                        walk_end();
                         addr_error(p1, p2, expect, actual);
-                        cache_off();
-                        write_word(p1, expect);  // recover from error
+                        walk_begin();
+                        write_word(walk_target(p1, vseg), expect);  // recover from error
                     }
                 } while (mask2);
 
@@ -91,9 +112,9 @@ int test_addr_walk1(int my_cpu)
         invert = ~invert;
 
         // Atomics can hang when caches are off.
-        cache_on();
+        walk_end();
         do_tick(my_cpu);
-        cache_off();
+        walk_begin();
         BAILOUT;
     }
 
